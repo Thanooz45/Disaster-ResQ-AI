@@ -63,7 +63,10 @@ class UserRole(Base):
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
-        CheckConstraint("hazard_type IN ('flood')", name="valid_hazard_type"),
+        CheckConstraint(
+            "hazard_type IN ('flood', 'cyclone', 'earthquake', 'landslide', 'wildfire')",
+            name="valid_hazard_type",
+        ),
         CheckConstraint("status IN ('draft', 'active', 'contained', 'closed', 'archived')", name="valid_event_status"),
         CheckConstraint("data_mode IN ('demo', 'uploaded', 'external', 'operational')", name="valid_event_data_mode"),
         Index("ix_events_status_started", "status", "started_at"),

@@ -12,6 +12,7 @@ import {
   RiskRecord,
   RouteRecord,
   TeamRecord,
+  WeatherFeedResponse,
 } from "../api/client";
 import { DataModeBadge, FreshnessBadge, badgeClassForValue } from "./ProvenanceBadge";
 
@@ -70,6 +71,10 @@ const LABELS_TILE_URL =
 const OSM_TILE_URL =
   import.meta.env.VITE_MAP_OSM_TILE_URL ||
   "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+const TERRAIN_TILE_URL =
+  import.meta.env.VITE_MAP_TERRAIN_TILE_URL ||
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}";
 
 const OVERPASS_ENABLED = (import.meta.env.VITE_ENABLE_OSM_OVERPASS ?? "true") !== "false";
 
@@ -140,8 +145,9 @@ export function EventMap({
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const labelsLayerRef = useRef<L.TileLayer | null>(null);
+  const weatherRadarRef = useRef<L.TileLayer | null>(null);
 
-  const [basemap, setBasemap] = useState<"satellite" | "osm">("satellite");
+  const [basemap, setBasemap] = useState<"satellite" | "osm" | "terrain">("satellite");
   const [showLabels, setShowLabels] = useState(true);
   const [showBoundary, setShowBoundary] = useState(true);
   const [showAreas, setShowAreas] = useState(true);
@@ -150,6 +156,10 @@ export function EventMap({
   const [showRoads, setShowRoads] = useState(false);
   const [showTeams, setShowTeams] = useState(true);
   const [showRoutes, setShowRoutes] = useState(true);
+  const [showWeather, setShowWeather] = useState(false);
+  const [showFlood, setShowFlood] = useState(true);
+  const [weather, setWeather] = useState<WeatherFeedResponse | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
   const [buildings, setBuildings] = useState<BuildingPolygon[]>([]);
   const [showBuildings, setShowBuildings] = useState(true);
   const [buildingLoading, setBuildingLoading] = useState(false);
@@ -200,13 +210,78 @@ export function EventMap({
       if (showLabels) {
         labelsLayerRef.current = L.tileLayer(LABELS_TILE_URL, { maxZoom: 19 }).addTo(map);
       }
-    } else {
+    } else if (basemap === "osm") {
       baseLayerRef.current = L.tileLayer(OSM_TILE_URL, {
         maxZoom: 19,
         attribution: "&copy; OpenStreetMap",
       }).addTo(map);
+    } else {
+      baseLayerRef.current = L.tileLayer(TERRAIN_TILE_URL, {
+        maxZoom: 19,
+        attribution: "Terrain &copy; Esri",
+      }).addTo(map);
     }
   }, [viewMode, basemap, showLabels]);
+
+  useEffect(() => {
+    if (!showWeather) {
+      if (weatherRadarRef.current && mapRef.current) {
+        mapRef.current.removeLayer(weatherRadarRef.current);
+        weatherRadarRef.current = null;
+      }
+      return;
+    }
+    if (!mapRef.current) return;
+
+    setWeatherLoading(true);
+    void api
+      .getWeather(event.id)
+      .then(setWeather)
+      .catch(() =>
+        setWeather({
+          status: "error",
+          provider: "unavailable",
+          weather: null,
+          error: "Weather summary could not be retrieved.",
+        })
+      )
+      .finally(() => setWeatherLoading(false));
+
+    let cancelled = false;
+    void fetch("https://api.rainviewer.com/public/weather-maps.json")
+      .then((response) => {
+        if (!response.ok) throw new Error(`RainViewer HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((payload: { host?: string; radar?: { past?: Array<{ path: string }>; nowcast?: unknown[] } }) => {
+        if (cancelled || !payload.host || !payload.radar?.past?.length) return;
+        const latest = payload.radar.past[payload.radar.past.length - 1];
+        const map = mapRef.current;
+        if (!map) return;
+        if (weatherRadarRef.current) {
+          map.removeLayer(weatherRadarRef.current);
+        }
+        weatherRadarRef.current = L.tileLayer(
+          `${payload.host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`,
+          {
+            maxZoom: 19,
+            opacity: 0.72,
+            attribution: "Weather radar &copy; RainViewer",
+          }
+        ).addTo(map);
+      })
+      .catch(() => {
+        // The Open-Meteo summary still remains available without the radar overlay.
+      });
+
+    return () => {
+      cancelled = true;
+      if (weatherRadarRef.current && mapRef.current) {
+        mapRef.current.removeLayer(weatherRadarRef.current);
+        weatherRadarRef.current = null;
+      }
+    };
+  }, [showWeather, event.id]);
 
   // Click-on-map handler for picking custom start / destination
   useEffect(() => {
@@ -252,6 +327,29 @@ export function EventMap({
       );
       aoiLayer.addTo(group);
       aoiLayer.addTo(boundsCollector);
+    }
+
+    if (showFlood && event.area_of_interest) {
+      L.geoJSON(event.area_of_interest, {
+        style: {
+          color: "#0369a1",
+          weight: 1,
+          dashArray: "10 6",
+          fillColor: "#38bdf8",
+          fillOpacity: 0.09,
+        },
+      })
+        .on("click", () =>
+          setSelected({
+            kind: "Hazard / Flood Group",
+            name: event.name,
+            details: "Event footprint plus reviewed affected and risk features",
+            source: event.source_name,
+            dataMode: event.data_mode,
+            freshness: event.freshness,
+          })
+        )
+        .addTo(group);
     }
 
     if (showBuildings && buildings.length > 0) {
@@ -511,6 +609,7 @@ export function EventMap({
     showRoads,
     showTeams,
     showRoutes,
+    showFlood,
   ]);
 
   useEffect(() => {
@@ -643,13 +742,22 @@ export function EventMap({
             <button type="button" className={basemap === "osm" ? "active" : ""} onClick={() => setBasemap("osm")}>
               Streets (OSM)
             </button>
+            <button type="button" className={basemap === "terrain" ? "active" : ""} onClick={() => setBasemap("terrain")}>
+              Terrain
+            </button>
           </div>
           {basemap === "satellite" && (
             <button type="button" className={`pill-toggle ${showLabels ? "on" : ""}`} onClick={() => setShowLabels((v) => !v)}>
               Labels
             </button>
           )}
-          <span className="muted">Esri World Imagery (composite, not live pass)</span>
+          <span className="muted">
+            {basemap === "satellite"
+              ? "Esri World Imagery (composite, not live pass)"
+              : basemap === "terrain"
+                ? "Esri World Topographic"
+                : "OpenStreetMap streets"}
+          </span>
         </div>
 
         <div className="btn-group">
@@ -821,12 +929,14 @@ export function EventMap({
             <div className="btn-group" aria-label="Map layer toggles">
               {[
                 ["AOI", showBoundary, setShowBoundary],
+                ["Flood & Hazard", showFlood, setShowFlood],
                 [`Areas (${areas.length})`, showAreas, setShowAreas],
                 [`Risk (${risks.length})`, showRisk, setShowRisk],
                 ["Facilities", showFacilities, setShowFacilities],
-                ["Synthetic Roads", showRoads, setShowRoads],
+                ["Roads", showRoads, setShowRoads],
                 [`Teams (${teams.length})`, showTeams, setShowTeams],
                 [`Routes (${routes.length})`, showRoutes, setShowRoutes],
+                ["Weather / Radar", showWeather, setShowWeather],
               ].map(([label, state, setter]) => (
                 <button
                   key={String(label)}
@@ -882,6 +992,10 @@ export function EventMap({
                   <span>Event AOI</span>
                 </div>
                 <div className="legend-item">
+                  <span className="legend-swatch" style={{ background: "rgba(56,189,248,0.28)", border: "1px dashed #0369a1" }} />
+                  <span>Flood / Hazard Footprint</span>
+                </div>
+                <div className="legend-item">
                   <span className="legend-swatch" style={{ background: "rgba(239,68,68,0.35)", border: "2px solid #ef4444" }} />
                   <span>Accepted Area</span>
                 </div>
@@ -902,6 +1016,29 @@ export function EventMap({
                   <span>Suggested Route (Unverified Safety)</span>
                 </div>
               </div>
+
+              {showWeather && (
+                <div className="map-weather-card">
+                  <h3>Live Weather Context</h3>
+                  {weatherLoading ? (
+                    <p className="muted">Retrieving weather and radar...</p>
+                  ) : weather?.weather ? (
+                    <>
+                      <div className="map-weather-grid">
+                        <div><strong>{weather.weather.temperature_c ?? "—"}°C</strong><span>Temperature</span></div>
+                        <div><strong>{weather.weather.wind_speed_kmh ?? "—"} km/h</strong><span>Wind</span></div>
+                        <div><strong>{weather.weather.rain_mm ?? "—"} mm</strong><span>Rain</span></div>
+                      </div>
+                      <div className="muted map-source-meta">
+                        {weather.weather.source_name}<br />
+                        Observed {weather.weather.observed_at}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="muted">{weather?.error ?? "Weather unavailable."}</p>
+                  )}
+                </div>
+              )}
 
               <div style={{ borderTop: "1px solid var(--border)", paddingTop: "0.6rem" }}>
                 <h3 style={{ margin: "0 0 0.35rem", fontSize: "0.86rem" }}>Clicked Building / Feature</h3>

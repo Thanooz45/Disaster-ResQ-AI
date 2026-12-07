@@ -34,6 +34,7 @@ export function EventsPage() {
   >([]);
 
   const [name, setName] = useState("");
+  const [hazardType, setHazardType] = useState("flood");
   const [status, setStatus] = useState("active");
   const [dataMode, setDataMode] = useState("demo");
   const [sourceName, setSourceName] = useState("coordinator_entry");
@@ -83,7 +84,7 @@ export function EventsPage() {
     try {
       const created = await api.createEvent({
         name,
-        hazard_type: "flood",
+        hazard_type: hazardType,
         status,
         data_mode: dataMode,
         source_name: sourceName,
@@ -132,9 +133,12 @@ export function EventsPage() {
   };
 
   return (
-    <div>
-      <div className="toolbar">
-        <h2 style={{ margin: 0 }}>Events</h2>
+    <div className="page-shell">
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">Operational scenarios</span>
+          <h2>Events & simulations</h2>
+        </div>
         {hasRole("analyst", "coordinator") && (
           <div className="btn-group">
             <button
@@ -218,7 +222,7 @@ export function EventsPage() {
 
       {showCreate && hasRole("analyst", "coordinator") && (
         <section className="card" aria-labelledby="create-event-heading">
-          <h3 id="create-event-heading">Create Flood Event</h3>
+          <h3 id="create-event-heading">Create Disaster Simulation</h3>
           {formError && (
             <div role="alert" className="alert-box alert-err">
               {formError}
@@ -241,6 +245,16 @@ export function EventsPage() {
                   <option value="draft">draft</option>
                   <option value="active">active</option>
                   <option value="contained">contained</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="ev-hazard">Hazard</label>
+                <select id="ev-hazard" value={hazardType} onChange={(e) => setHazardType(e.target.value)}>
+                  <option value="flood">Flood</option>
+                  <option value="cyclone">Cyclone</option>
+                  <option value="earthquake">Earthquake</option>
+                  <option value="landslide">Landslide</option>
+                  <option value="wildfire">Wildfire</option>
                 </select>
               </div>
               <div className="field">

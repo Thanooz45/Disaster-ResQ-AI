@@ -83,6 +83,56 @@ def test_upload_security_rejects_bad_extensions_and_spoofed_magic_bytes(test_env
     assert body["storage_ref"].startswith("private://")
 
 
+def test_upgrade_scenario_aliases_and_multi_hazard(test_env) -> None:
+    client = test_env["client"]
+    officer_h = auth_headers(client, "disaster_management_officer")
+
+    created = client.post(
+        "/api/v1/scenarios",
+        headers=officer_h,
+        json={
+            "name": "Cyclone Panel Scenario",
+            "hazard_type": "cyclone",
+            "status": "draft",
+            "area_of_interest": {
+                "type": "Polygon",
+                "coordinates": [[[80.0, 13.0], [80.1, 13.0], [80.1, 13.1], [80.0, 13.1], [80.0, 13.0]]],
+            },
+            "started_at": "2026-12-07T04:00:00Z",
+            "data_mode": "demo",
+        },
+    )
+    assert created.status_code == 201
+    scenario = created.json()
+    assert scenario["hazard_type"] == "cyclone"
+    assert scenario["data_mode"] == "demo"
+
+    cloned = client.post(
+        f"/api/v1/scenarios/{scenario['id']}/clone",
+        headers=officer_h,
+    )
+    assert cloned.status_code == 201
+    clone = cloned.json()
+    assert clone["status"] == "draft"
+    assert "(Clone)" in clone["name"]
+
+    reset = client.post(
+        f"/api/v1/scenarios/{clone['id']}/reset",
+        headers=officer_h,
+    )
+    assert reset.status_code == 200
+    assert reset.json()["status"] == "active"
+    assert reset.json()["freshness"] == "current"
+
+    advanced = client.post(
+        f"/api/v1/scenarios/{clone['id']}/advance",
+        headers=officer_h,
+        json={"status": "contained", "clock_minutes": 120},
+    )
+    assert advanced.status_code == 200
+    assert advanced.json()["status"] == "contained"
+
+
 def test_event_optimistic_concurrency_and_alert_idempotency(test_env) -> None:
     client = test_env["client"]
     coord_h = auth_headers(client, "coordinator")

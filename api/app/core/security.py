@@ -22,7 +22,24 @@ from app.core.errors import AppError
 from app.db.models import User
 from app.db.session import get_db
 
-ROLE_NAMES = ("viewer", "analyst", "coordinator", "approver", "admin")
+ROLE_NAMES = (
+    "viewer",
+    "analyst",
+    "coordinator",
+    "approver",
+    "admin",
+    "data_analyst",
+    "disaster_management_officer",
+    "officer",
+    "rescue_team",
+)
+
+ROLE_ALIASES = {
+    "data_analyst": "analyst",
+    "disaster_management_officer": "coordinator",
+    "officer": "coordinator",
+    "rescue_team": "rescue_team",
+}
 
 ALLOWED_UPLOAD_EXTENSIONS = {
     ".geojson": "application/geo+json",

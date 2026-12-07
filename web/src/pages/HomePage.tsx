@@ -45,19 +45,25 @@ export function HomePage() {
       )}
 
       {!user && (
-        <div className="card">
-          <div className="toolbar" style={{ marginBottom: 0 }}>
-            <div>
-              <h2>Disaster Intelligence &amp; Response</h2>
-              <p className="muted" style={{ margin: 0 }}>
-                Sign in with a demo role to open the interactive satellite map, priority scoring, and cost planning.
-              </p>
+        <section className="home-hero">
+          <div className="hero-copy">
+            <span className="eyebrow">Disaster intelligence workspace</span>
+            <h2>From incident evidence to coordinated action.</h2>
+            <p>
+              Map hazards, review observations and prepare resource plans with every
+              recommendation kept under human control.
+            </p>
+            <div className="hero-actions">
+              <Link to="/login" className="btn">Open demo workspace</Link>
+              <span className="hero-safe">Simulation data · Human approval required</span>
             </div>
-            <Link to="/login" className="btn">
-              Sign In
-            </Link>
           </div>
-        </div>
+          <div className="hero-metrics" aria-label="Platform safeguards">
+            <div><strong>5</strong><span>Hazard types</span></div>
+            <div><strong>6</strong><span>Map groups</span></div>
+            <div><strong>4</strong><span>Operational roles</span></div>
+          </div>
+        </section>
       )}
 
       {user && (
@@ -79,12 +85,12 @@ export function HomePage() {
           ) : (
             <div className="grid">
               {events.map((ev) => (
-                <div key={ev.id} className="card" style={{ marginBottom: 0 }}>
-                  <div className="toolbar" style={{ marginBottom: "0.4rem" }}>
+                <div key={ev.id} className="event-card">
+                  <div className="event-card-heading">
                     <strong>{ev.name}</strong>
                     <span className={badgeClassForValue(ev.status)}>{ev.status}</span>
                   </div>
-                  <div className="btn-group" style={{ marginBottom: "0.65rem" }}>
+                  <div className="event-card-meta">
                     <DataModeBadge mode={ev.data_mode} />
                     <FreshnessBadge freshness={ev.freshness} />
                   </div>

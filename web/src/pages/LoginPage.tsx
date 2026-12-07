@@ -3,11 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../components/AuthContext";
 
 const DEMO_ROLES = [
-  { role: "analyst", label: "Analyst", hint: "Events, uploads, review" },
-  { role: "coordinator", label: "Coordinator", hint: "Priorities, plans, teams" },
-  { role: "approver", label: "Approver", hint: "Approve assignments & alerts" },
-  { role: "viewer", label: "Viewer", hint: "Read-only" },
-  { role: "admin", label: "Admin", hint: "Full access" },
+  { role: "data_analyst", label: "Data Analyst", hint: "Ingest evidence and prepare model findings", icon: "DA" },
+  { role: "disaster_management_officer", label: "Disaster Officer", hint: "Review evidence and approve response plans", icon: "DO" },
+  { role: "rescue_team", label: "Rescue Team", hint: "Receive approved tasks and submit field updates", icon: "RT" },
+  { role: "admin", label: "Administrator", hint: "Manage accounts, sources and system access", icon: "AD" },
 ];
 
 export function LoginPage() {
@@ -47,17 +46,27 @@ export function LoginPage() {
   };
 
   return (
-    <div style={{ maxWidth: "560px", margin: "1.5rem auto" }}>
-      <section className="card">
-        <div className="toolbar">
-          <h2 style={{ margin: 0 }}>Choose Role (Demo Mode)</h2>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowPasswordLogin((v) => !v)}
-          >
-            {showPasswordLogin ? "Hide Password Form" : "Account Login"}
-          </button>
+    <div className="auth-layout">
+      <section className="auth-intro">
+        <span className="eyebrow">Secure decision workspace</span>
+        <h2>Disaster response planning, with human authority.</h2>
+        <p>
+          Review evidence, coordinate resources and route teams through a clearly labeled
+          simulation or monitoring workflow.
+        </p>
+        <div className="auth-safeguard">
+          <span className="status-dot" />
+          No autonomous dispatch or safety certification
+        </div>
+      </section>
+
+      <section className="auth-card">
+        <div className="auth-card-header">
+          <div>
+            <span className="eyebrow">Demo access</span>
+            <h3>Choose a role</h3>
+          </div>
+          <span className="demo-chip">SIMULATION</span>
         </div>
 
         {error && (
@@ -66,29 +75,35 @@ export function LoginPage() {
           </div>
         )}
 
-        <div className="grid">
+        <div className="role-list">
           {DEMO_ROLES.map((item) => (
             <button
               key={item.role}
               type="button"
-              className="btn btn-secondary"
-              style={{ justifyContent: "space-between", padding: "0.7rem 0.85rem" }}
+              className="role-card"
               disabled={busy}
               onClick={() => void handleDemo(item.role)}
             >
-              <span>
+              <span className="role-icon">{item.icon}</span>
+              <span className="role-copy">
                 <strong>{item.label}</strong>
-                <div className="muted" style={{ fontSize: "0.74rem", textAlign: "left" }}>
-                  {item.hint}
-                </div>
+                <small>{item.hint}</small>
               </span>
-              <span>→</span>
+              <span className="role-arrow" aria-hidden="true">→</span>
             </button>
           ))}
         </div>
 
+        <button
+          type="button"
+          className="account-toggle"
+          onClick={() => setShowPasswordLogin((v) => !v)}
+        >
+          {showPasswordLogin ? "Hide account login" : "Use account credentials"}
+        </button>
+
         {showPasswordLogin && (
-          <form onSubmit={(e) => void handlePassword(e)} style={{ marginTop: "1rem", borderTop: "1px solid var(--border)", paddingTop: "0.85rem" }}>
+          <form onSubmit={(e) => void handlePassword(e)} className="account-form">
             <div className="field">
               <label htmlFor="login-email">Email</label>
               <input id="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />

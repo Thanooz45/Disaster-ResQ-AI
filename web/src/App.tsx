@@ -23,7 +23,11 @@ function AppShell() {
 
       <header className="app-header">
         <div className="brand-group">
-          <h1>SDP</h1>
+          <div className="brand-mark" aria-hidden="true">R</div>
+          <div className="brand-copy">
+            <h1>Disaster ResQ</h1>
+            <span>Decision Intelligence</span>
+          </div>
           <span
             className="disclaimer-pill"
             role="note"

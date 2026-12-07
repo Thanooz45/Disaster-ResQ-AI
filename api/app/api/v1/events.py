@@ -14,12 +14,13 @@ from app.api.v1.schemas import (
     EventCreateRequest,
     EventUpdateRequest,
     ReferenceLayerCreateRequest,
+    ScenarioAdvanceRequest,
 )
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.provenance import compute_freshness, utc_now
 from app.core.security import get_current_user, require_roles
-from app.db.models import DataSource, Event, ReferenceLayer, User
+from app.db.models import AffectedArea, DataSource, Event, ReferenceLayer, User
 from app.db.session import get_db
 from app.services.audit import record_audit
 from app.services.geospatial import validate_geojson_geometry
@@ -203,6 +204,184 @@ def archive_event(
         entity_id=event.id,
         before_state=before,
         after_state={"status": event.status, "version": event.version},
+    )
+    db.commit()
+    db.refresh(event)
+    return serialize_event(event, settings.stale_threshold_minutes)
+
+
+@router.post("/scenarios", status_code=201)
+def create_scenario(
+    payload: EventCreateRequest,
+    current_user: User = Depends(require_roles("analyst", "coordinator")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
+    """Create a simulation/live event through the upgrade-plan scenario alias."""
+    if payload.data_mode not in {"demo", "uploaded"}:
+        raise AppError(
+            "SCENARIO_DATA_MODE_RESTRICTED",
+            "Scenarios must use demo or uploaded data; operational data requires the incident workflow.",
+            status_code=422,
+        )
+    aoi = validate_geojson_geometry(payload.area_of_interest, allowed_types=["Polygon", "MultiPolygon"])
+    event = Event(
+        name=payload.name.strip(),
+        hazard_type=payload.hazard_type,
+        status=payload.status,
+        area_of_interest=aoi,
+        started_at=payload.started_at,
+        observed_at=payload.observed_at,
+        received_at=utc_now(),
+        freshness=compute_freshness(payload.observed_at, settings.stale_threshold_minutes),
+        source_name=payload.source_name,
+        data_mode=payload.data_mode,
+        description=payload.description,
+        limitations=payload.limitations or ["Synthetic/demo scenario data — not operational telemetry."],
+        created_by=current_user.id,
+        version=1,
+    )
+    db.add(event)
+    db.flush()
+    record_audit(
+        db,
+        actor=current_user,
+        action="SCENARIO_CREATED",
+        entity_type="scenario",
+        entity_id=event.id,
+        after_state={"name": event.name, "hazard_type": event.hazard_type, "data_mode": event.data_mode},
+    )
+    db.commit()
+    db.refresh(event)
+    return serialize_event(event, settings.stale_threshold_minutes)
+
+
+@router.post("/scenarios/{scenario_id}/clone", status_code=201)
+def clone_scenario(
+    scenario_id: str,
+    current_user: User = Depends(require_roles("analyst", "coordinator")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
+    source = _get_event_or_404(db, scenario_id)
+    now = utc_now()
+    clone = Event(
+        name=f"{source.name} (Clone)",
+        hazard_type=source.hazard_type,
+        status="draft",
+        area_of_interest=source.area_of_interest,
+        started_at=now,
+        observed_at=source.observed_at,
+        received_at=now,
+        freshness=source.freshness,
+        source_name=f"clone:{source.id}",
+        data_mode="demo" if source.data_mode == "demo" else "uploaded",
+        description=source.description,
+        limitations=(source.limitations or []) + ["Cloned scenario; review all findings before use."],
+        created_by=current_user.id,
+        version=1,
+    )
+    db.add(clone)
+    db.flush()
+
+    source_areas = db.execute(
+        select(AffectedArea).where(AffectedArea.event_id == source.id)
+    ).scalars().all()
+    for area in source_areas:
+        db.add(
+            AffectedArea(
+                event_id=clone.id,
+                name=f"{area.name} (Clone)",
+                geometry=area.geometry,
+                area_class=area.area_class,
+                severity_level=area.severity_level,
+                access_isolation_score=area.access_isolation_score,
+                area_m2=area.area_m2,
+                confidence=area.confidence,
+                review_status="proposed",
+                is_original_model_output=False,
+                model_version=area.model_version,
+                limitations=area.limitations,
+                data_mode="demo",
+                source_name=f"clone:{source.id}",
+                observed_at=area.observed_at,
+                received_at=now,
+                freshness=area.freshness,
+            )
+        )
+
+    record_audit(
+        db,
+        actor=current_user,
+        action="SCENARIO_CLONED",
+        entity_type="scenario",
+        entity_id=clone.id,
+        after_state={"source_scenario_id": source.id, "name": clone.name},
+    )
+    db.commit()
+    db.refresh(clone)
+    return serialize_event(clone, settings.stale_threshold_minutes)
+
+
+@router.post("/scenarios/{scenario_id}/reset")
+def reset_scenario(
+    scenario_id: str,
+    current_user: User = Depends(require_roles("analyst", "coordinator")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
+    event = _get_event_or_404(db, scenario_id)
+    before = {"status": event.status, "version": event.version}
+    event.status = "active"
+    event.observed_at = utc_now()
+    event.received_at = utc_now()
+    event.freshness = "current"
+    event.version += 1
+    db.flush()
+    record_audit(
+        db,
+        actor=current_user,
+        action="SCENARIO_RESET",
+        entity_type="scenario",
+        entity_id=event.id,
+        before_state=before,
+        after_state={"status": event.status, "version": event.version},
+        reason="Reset simulation clock and state to a known demo baseline.",
+    )
+    db.commit()
+    db.refresh(event)
+    return serialize_event(event, settings.stale_threshold_minutes)
+
+
+@router.post("/scenarios/{scenario_id}/advance")
+def advance_scenario(
+    scenario_id: str,
+    payload: ScenarioAdvanceRequest,
+    current_user: User = Depends(require_roles("analyst", "coordinator")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
+    event = _get_event_or_404(db, scenario_id)
+    before = {"status": event.status, "version": event.version}
+    if payload.status is not None:
+        event.status = payload.status
+    event.observed_at = utc_now()
+    event.received_at = utc_now()
+    event.freshness = "current"
+    event.version += 1
+    db.flush()
+    record_audit(
+        db,
+        actor=current_user,
+        action="SCENARIO_ADVANCED",
+        entity_type="scenario",
+        entity_id=event.id,
+        before_state=before,
+        after_state={
+            "status": event.status,
+            "version": event.version,
+            "clock_minutes": payload.clock_minutes,
+        },
     )
     db.commit()
     db.refresh(event)

@@ -14,12 +14,17 @@ class LoginRequest(BaseModel):
 
 
 class DemoRoleLoginRequest(BaseModel):
-    role: str = Field(pattern="^(viewer|analyst|coordinator|approver|admin)$")
+    role: str = Field(
+        pattern="^(viewer|analyst|coordinator|approver|admin|data_analyst|disaster_management_officer|officer|rescue_team)$"
+    )
 
 
 class EventCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=200)
-    hazard_type: str = Field(default="flood", pattern="^flood$")
+    hazard_type: str = Field(
+        default="flood",
+        pattern="^(flood|cyclone|earthquake|landslide|wildfire)$",
+    )
     status: str = Field(default="active", pattern="^(draft|active|contained|closed|archived)$")
     area_of_interest: Dict[str, Any]
     started_at: datetime
@@ -37,6 +42,11 @@ class EventUpdateRequest(BaseModel):
     observed_at: Optional[datetime] = None
     description: Optional[str] = None
     version: int = Field(ge=1)
+
+
+class ScenarioAdvanceRequest(BaseModel):
+    status: Optional[str] = Field(default=None, pattern="^(draft|active|contained|closed|archived)$")
+    clock_minutes: int = Field(default=60, ge=1, le=10080)
 
 
 class ReferenceLayerCreateRequest(BaseModel):

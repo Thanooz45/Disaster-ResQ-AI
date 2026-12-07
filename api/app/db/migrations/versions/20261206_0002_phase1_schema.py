@@ -65,7 +65,10 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint("hazard_type IN ('flood')", name="ck_events_valid_hazard_type"),
+        sa.CheckConstraint(
+            "hazard_type IN ('flood', 'cyclone', 'earthquake', 'landslide', 'wildfire')",
+            name="ck_events_valid_hazard_type",
+        ),
         sa.CheckConstraint("status IN ('draft', 'active', 'contained', 'closed', 'archived')", name="ck_events_valid_event_status"),
         sa.CheckConstraint("data_mode IN ('demo', 'uploaded', 'external', 'operational')", name="ck_events_valid_event_data_mode"),
     )

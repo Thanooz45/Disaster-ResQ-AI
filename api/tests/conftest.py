@@ -37,6 +37,7 @@ def test_env(tmp_path: Path):
         enable_demo_auth=True,
         routing_provider="road_graph",
         alert_provider="mock",
+        weather_provider="none",
     )
     app = create_app(settings)
 

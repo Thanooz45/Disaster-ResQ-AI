@@ -41,6 +41,7 @@ DEMO_USERS = [
     ("coordinator@demo.local", "Demo Coordinator", "coordinator"),
     ("approver@demo.local", "Demo Approver", "approver"),
     ("admin@demo.local", "Demo Admin", "admin"),
+    ("rescue@demo.local", "Demo Rescue Team", "rescue_team"),
 ]
 
 # Fixed deterministic UUIDs so repeated seeds and docs stay consistent
@@ -61,6 +62,9 @@ def seed_demo_data(db: Session, enable_demo_users: bool = True) -> Dict[str, str
         ("coordinator", "Edit priorities, resource plans, teams, tasks, and draft alerts"),
         ("approver", "Approve/decline team assignments and approve/send alerts"),
         ("admin", "Manage users, settings, and integrations"),
+        ("data_analyst", "Data ingestion and candidate-feature review"),
+        ("disaster_management_officer", "Incident and response-plan approval"),
+        ("rescue_team", "View approved assignments and submit field reports"),
     ]:
         role = db.execute(select(Role).where(Role.name == role_name)).scalar_one_or_none()
         if not role:

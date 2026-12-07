@@ -12,6 +12,7 @@ from app.api.v1.schemas import DemoRoleLoginRequest, LoginRequest
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.security import (
+    ROLE_ALIASES,
     client_rate_key,
     create_access_token,
     get_current_user,
@@ -66,7 +67,13 @@ def login_demo_role(
     if not settings.enable_demo_auth:
         raise AppError("DEMO_AUTH_DISABLED", "Demo authentication is disabled.", status_code=403)
     rate_limiter.check(client_rate_key(request, "auth"), settings.rate_limit_auth_per_min)
-    email = f"{payload.role}@demo.local"
+    requested_role = payload.role
+    canonical_role = ROLE_ALIASES.get(requested_role, requested_role)
+    email = f"{canonical_role}@demo.local"
+    if requested_role in {"data_analyst", "disaster_management_officer", "officer"}:
+        email = f"{canonical_role}@demo.local"
+    elif requested_role == "rescue_team":
+        email = "rescue@demo.local"
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
     if not user or not verify_password(DEMO_PASSWORD, user.password_hash):
         # Fallback: locate any active user with requested role

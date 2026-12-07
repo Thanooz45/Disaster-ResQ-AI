@@ -1,0 +1,38 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local storage & uploads
+storage/
+*.log
+
+# Large cloned datasets and trained model weights
+datasets/imagery/Sen1Floods11/
+datasets/imagery/xView2_baseline/
+datasets/models/*.pt
+datasets/models/*.pth
+datasets/models/*.onnx
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

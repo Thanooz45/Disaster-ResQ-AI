@@ -1,0 +1,31 @@
+services:
+  api:
+    build:
+      context: ../api
+      dockerfile: Dockerfile
+    restart: always
+    environment:
+      APP_ENV: production
+      DATA_MODE_DEFAULT: operational
+      ENABLE_DEMO_AUTH: "false"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?AUTH_SECRET_KEY must be set}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
+      ALERT_PROVIDER: ${ALERT_PROVIDER:-disabled}
+      ROUTING_PROVIDER: ${ROUTING_PROVIDER:-none}
+      UPLOAD_DIR: /var/lib/sdp/uploads
+    volumes:
+      - sdp_prod_uploads:/var/lib/sdp/uploads
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  web:
+    image: node:22-alpine
+    restart: always
+    working_dir: /app
+    command: ["npx", "vite", "preview", "--host", "0.0.0.0", "--port", "4173"]
+    ports:
+      - "127.0.0.1:4173:4173"
+
+volumes:
+  sdp_prod_uploads:

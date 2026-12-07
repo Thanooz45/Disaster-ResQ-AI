@@ -105,33 +105,3 @@ def list_models(
         ],
         "next_cursor": None,
     }
-
-
-class AssistantQueryRequest(BaseModel):
-    question: str = Field(default="What should we do next?", min_length=2, max_length=1000)
-
-
-@router.post("/events/{event_id}/assistant")
-def query_grounded_assistant(
-    event_id: str,
-    payload: AssistantQueryRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> Dict[str, Any]:
-    """Run grounded multi-step decision assistant over saved event facts."""
-    event = db.execute(select(Event).where(Event.id == event_id)).scalar_one_or_none()
-    if not event:
-        raise AppError("EVENT_NOT_FOUND", f"Event '{event_id}' not found.", status_code=404)
-
-    result = run_grounded_assistant(db, event=event, question=payload.question, settings=settings)
-    record_audit(
-        db,
-        actor=current_user,
-        action="ASSISTANT_QUERY_EXECUTED",
-        entity_type="event",
-        entity_id=event_id,
-        after_state={"mode": result["mode"], "prompt_version": result["prompt_version"]},
-    )
-    db.commit()
-    return result

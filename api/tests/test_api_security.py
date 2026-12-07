@@ -83,6 +83,47 @@ def test_upload_security_rejects_bad_extensions_and_spoofed_magic_bytes(test_env
     assert body["storage_ref"].startswith("private://")
 
 
+def test_integration_contract_duplicate_route_dedup_and_provider_status(test_env) -> None:
+    client = test_env["client"]
+    analyst_h = auth_headers(client, "analyst")
+
+    openapi = client.get("/openapi.json")
+    assert openapi.status_code == 200
+    assert "/api/v1/events/{event_id}/assistant" in openapi.json()["paths"]
+
+    event_id = client.get("/api/v1/events", headers=analyst_h).json()["items"][0]["id"]
+    payload = b'{"type":"Polygon","coordinates":[[[77.58,12.96],[77.60,12.96],[77.60,12.98],[77.58,12.98],[77.58,12.96]]]}'
+    first = client.post(
+        f"/api/v1/events/{event_id}/evidence",
+        headers=analyst_h,
+        files={"file": ("duplicate.geojson", payload, "application/geo+json")},
+    )
+    second = client.post(
+        f"/api/v1/events/{event_id}/evidence",
+        headers=analyst_h,
+        files={"file": ("duplicate.geojson", payload, "application/geo+json")},
+    )
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert second.json()["id"] == first.json()["id"]
+
+    providers = client.get("/api/v1/providers/status", headers=analyst_h)
+    assert providers.status_code == 200
+    names = {item["name"] for item in providers.json()["items"]}
+    assert {"weather", "routing", "imagery", "alerts"} == names
+
+    map_catalog = client.get(f"/api/v1/events/{event_id}/map/layers", headers=analyst_h)
+    assert map_catalog.status_code == 200
+    assert {item["id"] for item in map_catalog.json()["items"]} >= {
+        "satellite",
+        "weather",
+        "hazard",
+        "resources",
+        "roads",
+        "terrain",
+    }
+
+
 def test_upgrade_scenario_aliases_and_multi_hazard(test_env) -> None:
     client = test_env["client"]
     officer_h = auth_headers(client, "disaster_management_officer")

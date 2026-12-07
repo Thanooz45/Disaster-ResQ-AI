@@ -104,6 +104,24 @@ async def upload_evidence(
         settings.max_upload_bytes,
     )
 
+    existing = db.execute(
+        select(EvidenceAsset).where(
+            EvidenceAsset.event_id == event_id,
+            EvidenceAsset.sha256 == sha256_hex,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        record_audit(
+            db,
+            actor=current_user,
+            action="EVIDENCE_UPLOAD_DEDUPLICATED",
+            entity_type="evidence_asset",
+            entity_id=existing.id,
+            after_state={"event_id": event_id, "filename": safe_name, "sha256": sha256_hex},
+        )
+        db.commit()
+        return _serialize_evidence(existing)
+
     footprint = None
     if norm_mime in {"application/geo+json", "application/json"}:
         parsed = json.loads(content.decode("utf-8"))

@@ -422,6 +422,35 @@ def list_reference_layers(
     }
 
 
+@router.get("/events/{event_id}/map/layers")
+def list_event_map_layers(
+    event_id: str,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Describe map layer groups and event-backed vector sources for the GIS workspace."""
+    event = _get_event_or_404(db, event_id)
+    rows = db.execute(select(ReferenceLayer).where(ReferenceLayer.event_id == event_id)).scalars().all()
+    counts = {
+        "population_grid": 0,
+        "admin_boundary": 0,
+        "critical_facility": 0,
+        "road_network": 0,
+    }
+    for row in rows:
+        counts[row.layer_type] = counts.get(row.layer_type, 0) + 1
+
+    catalog = [
+        {"id": "satellite", "name": "Satellite / Earth observation", "source": "Esri / configured imagery", "status": "public_tile" if event.data_mode != "operational" else "configured", "temporal": False},
+        {"id": "weather", "name": "Weather / radar", "source": "Open-Meteo / RainViewer", "status": "available", "temporal": True},
+        {"id": "hazard", "name": "Hazard / risk", "source": "Event AOI, affected areas and risk estimates", "status": "available", "temporal": True, "count": len(counts)},
+        {"id": "resources", "name": "Emergency resources", "source": "Facilities, teams and depots", "status": "available", "temporal": True, "count": counts["critical_facility"]},
+        {"id": "roads", "name": "Roads / rescue routes", "source": "Reference road network and route recommendations", "status": "available", "temporal": True, "count": counts["road_network"]},
+        {"id": "terrain", "name": "Terrain / topography", "source": "Esri world topographic tiles", "status": "public_tile", "temporal": False},
+    ]
+    return {"items": catalog, "counts": counts, "next_cursor": None}
+
+
 @router.post("/events/{event_id}/reference-layers", status_code=201)
 def create_reference_layer(
     event_id: str,

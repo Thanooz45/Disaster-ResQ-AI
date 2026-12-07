@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, AuditRecord, CapabilitiesResponse } from "../api/client";
+import { api, AuditRecord, CapabilitiesResponse, ProviderStatusRecord } from "../api/client";
 import { useAuth } from "../components/AuthContext";
 import { badgeClassForValue } from "../components/ProvenanceBadge";
 
@@ -8,12 +8,18 @@ export function AuditAndSettingsPage() {
   const [audit, setAudit] = useState<AuditRecord[]>([]);
   const [models, setModels] = useState<Array<{ id: string; name: string; version: string; task: string; status: string; limitations: string[] | null }>>([]);
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse>({});
+  const [providers, setProviders] = useState<ProviderStatusRecord[]>([]);
   const [auditError, setAuditError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [caps, mods] = await Promise.all([api.capabilities(), api.listModels()]);
+    const [caps, mods, providerStatus] = await Promise.all([
+      api.capabilities(),
+      api.listModels(),
+      api.providersStatus(),
+    ]);
     setCapabilities(caps);
     setModels(mods.items);
+    setProviders(providerStatus.items);
     if (hasRole("coordinator", "approver")) {
       try {
         const res = await api.listAuditLog();
@@ -66,6 +72,36 @@ export function AuditAndSettingsPage() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="card">
+        <h2>Provider &amp; Feed Status</h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Integration</th>
+                <th scope="col">Provider</th>
+                <th scope="col">Status</th>
+                <th scope="col">Freshness policy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {providers.map((provider) => (
+                <tr key={provider.name}>
+                  <td><strong>{provider.name}</strong></td>
+                  <td><code>{provider.provider}</code></td>
+                  <td>
+                    <span className={badgeClassForValue(provider.status)}>
+                      {provider.status}
+                    </span>
+                  </td>
+                  <td className="muted">{provider.freshness_policy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="card">

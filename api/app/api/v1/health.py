@@ -52,3 +52,41 @@ def get_ready(
 def get_capabilities(settings: Settings = Depends(get_settings)) -> Dict[str, Any]:
     """Report actual configured model and integration capabilities."""
     return build_capabilities(settings)
+
+
+@router.get("/providers/status")
+def get_provider_status(settings: Settings = Depends(get_settings)) -> Dict[str, Any]:
+    """Return bounded provider health and configuration, never implying live availability."""
+    weather = (settings.weather_provider or "none").strip().lower()
+    routing = (settings.routing_provider or "none").strip().lower()
+    imagery = (settings.imagery_provider or "none").strip().lower()
+    alerts = (settings.alert_provider or "mock").strip().lower()
+    return {
+        "items": [
+            {
+                "name": "weather",
+                "provider": weather,
+                "status": "configured" if weather in {"open_meteo", "demo"} else "unavailable",
+                "freshness_policy": "periodic request; source timestamp required",
+            },
+            {
+                "name": "routing",
+                "provider": routing,
+                "status": "configured" if routing not in {"none", "disabled", ""} else "unavailable",
+                "freshness_policy": "candidate route only; closure observations control exclusions",
+            },
+            {
+                "name": "imagery",
+                "provider": imagery,
+                "status": "configured" if imagery not in {"none", "disabled", ""} else "unavailable",
+                "freshness_policy": "provider acquisition time and license required",
+            },
+            {
+                "name": "alerts",
+                "provider": alerts,
+                "status": "mock_only" if alerts == "mock" else ("configured" if alerts not in {"none", "disabled", ""} else "unavailable"),
+                "freshness_policy": "delivery requires explicit approval and confirmation",
+            },
+        ],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }

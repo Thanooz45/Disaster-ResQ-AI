@@ -250,6 +250,13 @@ export interface WeatherFeedResponse {
   error: string | null;
 }
 
+export interface ProviderStatusRecord {
+  name: string;
+  provider: string;
+  status: string;
+  freshness_policy: string;
+}
+
 export interface AffectedAreaRecord {
   id: string;
   event_id: string;
@@ -563,6 +570,8 @@ export const api = {
   health: () => requestJson<HealthResponse>("/health"),
   ready: () => requestJson<ReadinessResponse>("/ready", {}, [200, 503]),
   capabilities: () => requestJson<CapabilitiesResponse>("/capabilities"),
+  providersStatus: () =>
+    requestJson<{ items: ProviderStatusRecord[]; timestamp: string }>("/providers/status"),
   login: (email: string, password: string) =>
     requestJson<AuthSessionResponse>("/auth/session", {
       method: "POST",

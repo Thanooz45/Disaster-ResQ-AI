@@ -16,6 +16,7 @@ export function EvidencePage() {
   const [file, setFile] = useState<File | null>(null);
   const [sourceName, setSourceName] = useState("analyst_upload");
   const [dataMode, setDataMode] = useState("uploaded");
+  const [capturedAt, setCapturedAt] = useState("");
   const [refType, setRefType] = useState("critical_facility");
   const [refName, setRefName] = useState("");
   const [refLon, setRefLon] = useState("77.59");
@@ -87,10 +88,19 @@ export function EvidencePage() {
     fd.append("file", file);
     fd.append("source_name", sourceName);
     fd.append("data_mode", dataMode);
+    if (capturedAt) {
+      const captureDate = new Date(capturedAt);
+      if (!Number.isFinite(captureDate.getTime())) {
+        setError("Enter a valid capture time.");
+        return;
+      }
+      fd.append("captured_at", captureDate.toISOString());
+    }
     try {
       const created = await api.uploadEvidence(eventId, fd);
       setSuccess(`Uploaded ${created.filename} — tap it below to preview.`);
       setFile(null);
+      setCapturedAt("");
       setShowUpload(false);
       await load();
     } catch (err) {
@@ -154,6 +164,15 @@ export function EvidencePage() {
               <div className="field">
                 <label htmlFor="ev-file">File (GeoJSON / PNG / JPG / TIFF)</label>
                 <input id="ev-file" type="file" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              </div>
+              <div className="field">
+                <label htmlFor="ev-captured-at">Capture time (local; optional)</label>
+                <input
+                  id="ev-captured-at"
+                  type="datetime-local"
+                  value={capturedAt}
+                  onChange={(e) => setCapturedAt(e.target.value)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="ev-src">Source</label>

@@ -514,6 +514,75 @@ th {
   color: var(--accent);
 }
 
+.nasa-flood-info {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(0, 2fr);
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.65rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid #93c5fd;
+  border-radius: 10px;
+  background: linear-gradient(110deg, #eff6ff, #f8fafc 58%);
+  color: #172554;
+  font-size: 0.82rem;
+}
+
+.nasa-flood-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+}
+
+.nasa-flood-controls strong {
+  width: 100%;
+  font-size: 0.9rem;
+}
+
+.nasa-flood-controls label,
+.nasa-flood-info a {
+  font-weight: 600;
+}
+
+.nasa-flood-controls input {
+  min-height: 2rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+}
+
+.nasa-flood-info p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.nasa-flood-caveat {
+  color: #7c2d12;
+  font-weight: 600;
+}
+
+.nasa-flood-error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.nasa-flood-info a {
+  grid-column: 2;
+  color: #1d4ed8;
+}
+
+@media (max-width: 620px) {
+  .nasa-flood-info {
+    grid-template-columns: 1fr;
+  }
+
+  .nasa-flood-info a {
+    grid-column: 1;
+  }
+}
+
 .stat-value {
   font-size: 1.5rem;
   font-weight: 700;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import APIRouter, BackgroundTasks, Depends
@@ -17,9 +18,10 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.provenance import utc_now
 from app.core.security import get_current_user, require_roles
-from app.db.models import AffectedArea, AnalysisJob, DamageObservation, Event, User
+from app.db.models import AffectedArea, AnalysisJob, DamageObservation, Event, EvidenceAsset, User
 from app.db.session import SessionLocal, get_db
 from app.jobs.runner import execute_analysis_job
+from app.ml.damage import check_damage_capability
 from app.services.audit import record_audit
 from app.services.geospatial import compute_area_m2, validate_geojson_geometry
 
@@ -109,8 +111,13 @@ def start_analysis_job(
         raise AppError("EVENT_NOT_FOUND", f"Event '{event_id}' not found.", status_code=404)
 
     allow_demo = bool(payload.options.get("allow_demo_fallback", False))
+    damage_capability = (
+        check_damage_capability(settings.damage_model_path) if payload.job_type == "damage_detection" else None
+    )
     model_configured = (
-        bool(settings.damage_model_path) if payload.job_type == "damage_detection" else bool(settings.flood_model_path)
+        damage_capability["state"] == "available"
+        if payload.job_type == "damage_detection"
+        else bool(settings.flood_model_path)
     )
     if not model_configured and not allow_demo:
         job = AnalysisJob(
@@ -121,7 +128,7 @@ def start_analysis_job(
             progress=0,
             capability="not_configured",
             message=(
-                "No compatible evaluated damage-detection model is configured."
+                f"{damage_capability['note']} A real inference also requires a pre-event and post-event GeoTIFF pair."
                 if payload.job_type == "damage_detection"
                 else "No compatible trained model is configured."
             ),
@@ -143,13 +150,76 @@ def start_analysis_job(
         db.refresh(job)
         return _serialize_job(job)
 
+    if payload.job_type == "damage_detection" and not allow_demo:
+        evidence_ids = payload.evidence_asset_ids
+        if len(evidence_ids) != 2 or evidence_ids[0] == evidence_ids[1]:
+            raise AppError(
+                "DAMAGE_IMAGE_PAIR_REQUIRED",
+                "Select exactly two GeoTIFF evidence assets in order: pre-event, then post-event.",
+                status_code=422,
+            )
+        evidence_rows = (
+            db.execute(
+                select(EvidenceAsset).where(
+                    EvidenceAsset.event_id == event_id,
+                    EvidenceAsset.id.in_(evidence_ids),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        evidence_by_id = {asset.id: asset for asset in evidence_rows}
+        pre_asset = evidence_by_id.get(evidence_ids[0])
+        post_asset = evidence_by_id.get(evidence_ids[1])
+        if pre_asset is None or post_asset is None:
+            raise AppError(
+                "DAMAGE_IMAGE_PAIR_INVALID",
+                "Both selected images must be uploaded to this event.",
+                status_code=422,
+            )
+        for asset in (pre_asset, post_asset):
+            if (
+                asset.upload_status != "ready"
+                or asset.media_type not in {"image/tiff", "application/octet-stream"}
+                or Path(asset.filename).suffix.lower() not in {".tif", ".tiff"}
+                or asset.captured_at is None
+                or asset.captured_at.utcoffset() is None
+            ):
+                raise AppError(
+                    "DAMAGE_IMAGE_PAIR_INVALID",
+                    "Each image must be a ready GeoTIFF with an explicit timezone-aware capture time.",
+                    status_code=422,
+                )
+            upload_root = Path(settings.upload_dir).resolve()
+            asset_path = Path(asset.storage_uri).resolve()
+            try:
+                asset_path.relative_to(upload_root)
+            except ValueError as exc:
+                raise AppError(
+                    "DAMAGE_IMAGE_PAIR_INVALID",
+                    "Selected evidence is not stored in the configured evidence directory.",
+                    status_code=422,
+                ) from exc
+            if not asset_path.is_file():
+                raise AppError(
+                    "DAMAGE_IMAGE_PAIR_INVALID",
+                    "A selected GeoTIFF is no longer available in evidence storage.",
+                    status_code=422,
+                )
+        if pre_asset.captured_at >= post_asset.captured_at:
+            raise AppError(
+                "DAMAGE_IMAGE_PAIR_INVALID",
+                "The first image must be captured before the second image.",
+                status_code=422,
+            )
+
     job = AnalysisJob(
         event_id=event_id,
         job_type=payload.job_type,
         evidence_asset_ids=payload.evidence_asset_ids,
         status="queued",
         progress=0,
-        capability="demo" if allow_demo and not settings.flood_model_path else "available",
+        capability="demo" if allow_demo and not model_configured else "available",
         message="Job queued.",
         options=payload.options,
         created_by=current_user.id,

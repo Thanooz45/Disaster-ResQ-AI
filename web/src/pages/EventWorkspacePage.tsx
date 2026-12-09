@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import {
   AffectedAreaRecord,
   api,
+  DamageObservationRecord,
   EventRecord,
   ObservationRecord,
   ReferenceLayerRecord,
@@ -23,13 +24,14 @@ export function EventWorkspacePage() {
   const [teams, setTeams] = useState<TeamRecord[]>([]);
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
   const [observations, setObservations] = useState<ObservationRecord[]>([]);
+  const [damageObservations, setDamageObservations] = useState<DamageObservationRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!eventId) return;
     setError(null);
     try {
-      const [ev, ar, lay, rk, tm, rt, obs] = await Promise.all([
+      const [ev, ar, lay, rk, tm, rt, obs, damage] = await Promise.all([
         api.getEvent(eventId),
         api.listAffectedAreas(eventId),
         api.listReferenceLayers(eventId),
@@ -37,6 +39,7 @@ export function EventWorkspacePage() {
         api.listTeams(),
         api.listRoutes(eventId),
         api.listObservations(eventId),
+        api.listDamageObservations(eventId),
       ]);
       setEvent(ev);
       setAreas(ar.items);
@@ -45,6 +48,7 @@ export function EventWorkspacePage() {
       setTeams(tm.items);
       setRoutes(rt.items);
       setObservations(obs.items);
+      setDamageObservations(damage.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load event.");
     }
@@ -77,6 +81,7 @@ export function EventWorkspacePage() {
         teams={teams}
         routes={routes}
         observations={observations}
+        damageObservations={damageObservations}
       />
 
       <AssistantPanel eventId={event.id} />

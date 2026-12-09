@@ -7,7 +7,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.schemas import (
@@ -20,7 +20,15 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.provenance import compute_freshness, utc_now
 from app.core.security import get_current_user, require_roles
-from app.db.models import AffectedArea, DataSource, Event, ReferenceLayer, User
+from app.db.models import (
+    AffectedArea,
+    DamageObservation,
+    DataSource,
+    Event,
+    ReferenceLayer,
+    RiskEstimate,
+    User,
+)
 from app.db.session import get_db
 from app.services.audit import record_audit
 from app.services.geospatial import validate_geojson_geometry
@@ -440,13 +448,86 @@ def list_event_map_layers(
     for row in rows:
         counts[row.layer_type] = counts.get(row.layer_type, 0) + 1
 
+    affected_count = db.scalar(
+        select(func.count()).select_from(AffectedArea).where(AffectedArea.event_id == event_id)
+    ) or 0
+    risk_count = db.scalar(
+        select(func.count()).select_from(RiskEstimate).where(RiskEstimate.event_id == event_id)
+    ) or 0
+    damage_count = db.scalar(
+        select(func.count()).select_from(DamageObservation).where(DamageObservation.event_id == event_id)
+    ) or 0
+    risk_layer_name = "Flood risk" if "flood" in event.hazard_type.lower() else "Hazard risk"
     catalog = [
-        {"id": "satellite", "name": "Satellite / Earth observation", "source": "Esri / configured imagery", "status": "public_tile" if event.data_mode != "operational" else "configured", "temporal": False},
-        {"id": "weather", "name": "Weather / radar", "source": "Open-Meteo / RainViewer", "status": "available", "temporal": True},
-        {"id": "hazard", "name": "Hazard / risk", "source": "Event AOI, affected areas and risk estimates", "status": "available", "temporal": True, "count": len(counts)},
-        {"id": "resources", "name": "Emergency resources", "source": "Facilities, teams and depots", "status": "available", "temporal": True, "count": counts["critical_facility"]},
-        {"id": "roads", "name": "Roads / rescue routes", "source": "Reference road network and route recommendations", "status": "available", "temporal": True, "count": counts["road_network"]},
-        {"id": "terrain", "name": "Terrain / topography", "source": "Esri world topographic tiles", "status": "public_tile", "temporal": False},
+        {
+            "id": "satellite",
+            "name": "Satellite basemap",
+            "source": "Esri World Imagery",
+            "status": "external_tile",
+            "temporal": False,
+        },
+        {
+            "id": "nasa_modis_flood_2day",
+            "name": "NASA MODIS flood (2-day)",
+            "source": "NASA LANCE / GIBS WMTS",
+            "status": "optional_external",
+            "temporal": True,
+            "resolution": "approximately 250 m",
+        },
+        {
+            "id": "weather",
+            "name": "Weather and radar",
+            "source": "Open-Meteo / RainViewer",
+            "status": "optional_external",
+            "temporal": True,
+        },
+        {
+            "id": "affected_areas",
+            "name": "Affected areas",
+            "source": "Saved affected-area geometries",
+            "status": "event_data" if affected_count else "no_data",
+            "temporal": True,
+            "count": affected_count,
+        },
+        {
+            "id": "hazard",
+            "name": risk_layer_name,
+            "source": "Saved event risk estimates",
+            "status": "event_data" if risk_count else "no_data",
+            "temporal": True,
+            "count": risk_count,
+        },
+        {
+            "id": "damage_assessment",
+            "name": "Damage assessment",
+            "source": "Candidate damage observations",
+            "status": "event_data" if damage_count else "no_data",
+            "temporal": True,
+            "count": damage_count,
+        },
+        {
+            "id": "resources",
+            "name": "Emergency facilities",
+            "source": "Critical-facility reference layers",
+            "status": "event_data" if counts["critical_facility"] else "no_data",
+            "temporal": True,
+            "count": counts["critical_facility"],
+        },
+        {
+            "id": "roads",
+            "name": "Road network",
+            "source": "Event reference road network and road reports",
+            "status": "event_data" if counts["road_network"] else "no_data",
+            "temporal": True,
+            "count": counts["road_network"],
+        },
+        {
+            "id": "terrain",
+            "name": "Terrain / topography",
+            "source": "Esri World Topographic tiles",
+            "status": "external_tile",
+            "temporal": False,
+        },
     ]
     return {"items": catalog, "counts": counts, "next_cursor": None}
 

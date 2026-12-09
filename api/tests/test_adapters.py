@@ -11,7 +11,7 @@ from app.adapters.notifications import get_notification_adapter
 from app.adapters.routing import recommend_route
 from app.adapters.weather import fetch_weather_summary
 from app.core.errors import AppError
-from app.ml.damage import run_damage_detection
+from app.ml.damage import DAMAGE_CLASSES, run_damage_detection, verify_damage_manifest
 from app.ml.segmentation import run_flood_segmentation
 
 
@@ -220,3 +220,54 @@ def test_damage_detection_honestly_unavailable_without_weights() -> None:
     assert demo.capability == "demo"
     assert len(demo.observations) == 1
     assert demo.observations[0]["confidence"] is None
+
+
+def test_damage_model_requires_labelled_held_out_manifest_and_image_pair(tmp_path) -> None:
+    import hashlib
+    import json
+
+    model_path = tmp_path / "damage_model.pt"
+    model_bytes = b"trusted-test-artifact"
+    model_path.write_bytes(model_bytes)
+    manifest_path = tmp_path / "damage_model.pt.manifest.json"
+    manifest = {
+        "version": "xbd-test-v1",
+        "task": "xbd_building_damage_instance_segmentation",
+        "format": "torchscript",
+        "sha256": hashlib.sha256(model_bytes).hexdigest(),
+        "labels": list(DAMAGE_CLASSES.values()),
+        "input": {
+            "bands": ["R", "G", "B"],
+            "pair_order": ["pre", "post"],
+            "normalization": "uint8_0_1",
+        },
+        "output": {"type": "instance_masks", "score_threshold": 0.5, "mask_threshold": 0.5},
+        "evaluation": {
+            "dataset": "xBD",
+            "split": "test",
+            "labelled": True,
+            "sample_count": 1,
+            "metrics": {
+                "macro_f1": 0.5,
+                "no-damage": 0.5,
+                "minor-damage": 0.5,
+                "major-damage": 0.5,
+                "destroyed": 0.5,
+            },
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    assert verify_damage_manifest(str(model_path)) is not None
+    result = run_damage_detection(
+        event_aoi={"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]},
+        evidence_ids=[],
+        model_path=str(model_path),
+        allow_demo_fallback=False,
+    )
+    assert result.status == "unavailable"
+    assert "pre-event and post-event GeoTIFF pair" in result.message
+
+    manifest["evaluation"]["labelled"] = False
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert verify_damage_manifest(str(model_path)) is None

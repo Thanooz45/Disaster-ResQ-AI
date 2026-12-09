@@ -6,6 +6,7 @@ import {
   api,
   DamageObservationRecord,
   EventRecord,
+  EvidenceRecord,
 } from "../api/client";
 import { useAuth } from "../components/AuthContext";
 import { EventSubnav } from "../components/EventSubnav";
@@ -18,6 +19,9 @@ export function AnalysisPage() {
   const [jobs, setJobs] = useState<AnalysisJobRecord[]>([]);
   const [areas, setAreas] = useState<AffectedAreaRecord[]>([]);
   const [damageObs, setDamageObs] = useState<DamageObservationRecord[]>([]);
+  const [evidence, setEvidence] = useState<EvidenceRecord[]>([]);
+  const [preEventEvidenceId, setPreEventEvidenceId] = useState("");
+  const [postEventEvidenceId, setPostEventEvidenceId] = useState("");
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [editingArea, setEditingArea] = useState<AffectedAreaRecord | null>(null);
   const [editGeoJson, setEditGeoJson] = useState("");
@@ -26,36 +30,66 @@ export function AnalysisPage() {
 
   const load = useCallback(async () => {
     if (!eventId) return;
-    const [ev, j, a, d] = await Promise.all([
+    const [ev, j, a, d, e] = await Promise.all([
       api.getEvent(eventId),
       api.listAnalysisJobs(eventId),
       api.listAffectedAreas(eventId),
       api.listDamageObservations(eventId),
+      api.listEvidence(eventId),
     ]);
     setEvent(ev);
     setJobs(j.items);
     setAreas(a.items);
     setDamageObs(d.items);
+    setEvidence(e.items);
   }, [eventId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const startJob = async (jobType: "flood_segmentation" | "damage_detection", allowDemo: boolean) => {
+  const startJob = async (
+    jobType: "flood_segmentation" | "damage_detection",
+    allowDemo: boolean,
+    evidenceAssetIds: string[] = []
+  ) => {
     if (!eventId) return;
     setError(null);
     try {
       await api.startAnalysisJob(eventId, {
         job_type: jobType,
-        evidence_asset_ids: [],
-        options: { allow_demo_fallback: allowDemo, sync: true },
+        evidence_asset_ids: evidenceAssetIds,
+        options: {
+          allow_demo_fallback: allowDemo,
+          force_demo_fallback: allowDemo && jobType === "damage_detection",
+          sync: true,
+        },
       });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start analysis.");
     }
   };
+
+  const damageImages = evidence.filter(
+    (asset) =>
+      ["image/tiff", "application/octet-stream"].includes(asset.media_type) &&
+      /\.(tif|tiff)$/i.test(asset.filename) &&
+      asset.upload_status === "ready" &&
+      !!asset.captured_at &&
+      /(?:Z|[+-]\d{2}:\d{2})$/i.test(asset.captured_at)
+  );
+  const preEventImage = damageImages.find((asset) => asset.id === preEventEvidenceId);
+  const postEventImage = damageImages.find((asset) => asset.id === postEventEvidenceId);
+  const preEventTime = Date.parse(preEventImage?.captured_at ?? "");
+  const postEventTime = Date.parse(postEventImage?.captured_at ?? "");
+  const hasValidDamagePair =
+    !!preEventImage &&
+    !!postEventImage &&
+    preEventImage.id !== postEventImage.id &&
+    Number.isFinite(preEventTime) &&
+    Number.isFinite(postEventTime) &&
+    preEventTime < postEventTime;
 
   const reviewArea = async (areaId: string, action: "accept" | "reject") => {
     setError(null);
@@ -99,7 +133,7 @@ export function AnalysisPage() {
 
       <section className="card">
         <div className="toolbar">
-          <h3>Flood Detection Jobs ({jobs.length})</h3>
+          <h3>Remote Sensing Analysis Jobs ({jobs.length})</h3>
           {hasRole("analyst", "coordinator") && (
             <div className="btn-group">
               <button type="button" className="btn btn-sm" onClick={() => void startJob("flood_segmentation", true)}>
@@ -111,12 +145,56 @@ export function AnalysisPage() {
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => void startJob("damage_detection", true)}>
                 Demo Damage (xView2)
               </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void startJob("damage_detection", false)}>
-                Check Damage Model
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={!hasValidDamagePair}
+                onClick={() =>
+                  void startJob("damage_detection", false, [preEventEvidenceId, postEventEvidenceId])
+                }
+              >
+                Run Paired Damage Detection
               </button>
             </div>
           )}
         </div>
+        <div className="form-grid" aria-label="Paired imagery for damage detection">
+          <div className="field">
+            <label htmlFor="damage-pre-image">Pre-event GeoTIFF</label>
+            <select
+              id="damage-pre-image"
+              value={preEventEvidenceId}
+              onChange={(e) => setPreEventEvidenceId(e.target.value)}
+            >
+              <option value="">Select pre-event image</option>
+              {damageImages.map((asset) => (
+                <option key={asset.id} value={asset.id}>
+                  {asset.filename} · {asset.captured_at}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="damage-post-image">Post-event GeoTIFF</label>
+            <select
+              id="damage-post-image"
+              value={postEventEvidenceId}
+              onChange={(e) => setPostEventEvidenceId(e.target.value)}
+            >
+              <option value="">Select post-event image</option>
+              {damageImages.map((asset) => (
+                <option key={asset.id} value={asset.id}>
+                  {asset.filename} · {asset.captured_at}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <p className="muted">
+          Real detection requires two uploaded, georeferenced RGB GeoTIFFs with timezone-aware capture times
+          and a verified xBD TorchScript model. The pre-event image must be earlier. The evidence upload form
+          accepts local capture time and stores it in UTC.
+        </p>
         <div className="table-wrap">
           <table>
             <thead>

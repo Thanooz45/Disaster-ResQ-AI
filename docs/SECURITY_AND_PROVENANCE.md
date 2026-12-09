@@ -18,7 +18,7 @@
 
 - **Demo fixtures:** All seeded data (`Demo Kalindi Basin Flood`) are explicitly fictional and labelled `data_mode: "demo"`.
 - **Flood segmentation:** PyTorch U-Net preprocessing specification (`EPSG:4326`, `512x512` tiles, `[R,G,B,NIR]`) is implemented, but no trained weights ship in the repository (`not_configured` by default; explicit labelled `demo` fixture available for demos).
-- **Damage detection:** Marked `not_configured` until paired pre/post imagery and a held-out evaluated model are supplied.
+- **Damage detection:** Uses paired, georeferenced pre/post RGB GeoTIFFs and a verified TorchScript xBD model with a labelled held-out evaluation manifest. Outputs are proposed observations requiring analyst review. No dataset or weights ship in the repository, so the capability remains `not_configured` until the optional runtime and trusted artifacts are supplied.
 - **Risk prediction:** Uses `risk-baseline-v1` (deterministic weighted heuristic); XGBoost/LSTM remain gated until temporal training data and held-out evaluations exist.
 - **Priority scoring (`priority-v1`):** Weighted sum (`0.35` population exposure, `0.30` severity, `0.20` critical facilities, `0.15` access isolation) renormalized strictly over known components. Zero known components yields `status: "unscored"` (never zero).
 - **Cost optimisation:** OR-Tools CBC solver (or `greedy_baseline`) assumes straight-line geodesic transport cost per km per unit and does not model road closures or vehicle routing constraints.

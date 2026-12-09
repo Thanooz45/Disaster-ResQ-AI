@@ -5,6 +5,7 @@ import {
   AffectedAreaRecord,
   api,
   CustomRouteResponse,
+  DamageObservationRecord,
   DamageCostResponse,
   EventRecord,
   ObservationRecord,
@@ -24,6 +25,7 @@ interface EventMapProps {
   teams: TeamRecord[];
   routes: RouteRecord[];
   observations?: ObservationRecord[];
+  damageObservations?: DamageObservationRecord[];
 }
 
 interface BuildingCostHint {
@@ -75,6 +77,8 @@ const OSM_TILE_URL =
 const TERRAIN_TILE_URL =
   import.meta.env.VITE_MAP_TERRAIN_TILE_URL ||
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}";
+const NASA_GIBS_MODIS_FLOOD_2DAY_URL =
+  "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Combined_Flood_2-Day/default/{time}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.png";
 
 const OVERPASS_ENABLED = (import.meta.env.VITE_ENABLE_OSM_OVERPASS ?? "true") !== "false";
 
@@ -139,13 +143,16 @@ export function EventMap({
   teams,
   routes,
   observations = [],
+  damageObservations = [],
 }: EventMapProps) {
+  const riskLayerLabel = /flood/i.test(event.hazard_type) ? "Flood Risk" : "Hazard Risk";
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const labelsLayerRef = useRef<L.TileLayer | null>(null);
   const weatherRadarRef = useRef<L.TileLayer | null>(null);
+  const nasaFloodLayerRef = useRef<L.TileLayer | null>(null);
 
   const [basemap, setBasemap] = useState<"satellite" | "osm" | "terrain">("satellite");
   const [showLabels, setShowLabels] = useState(true);
@@ -156,8 +163,12 @@ export function EventMap({
   const [showRoads, setShowRoads] = useState(false);
   const [showTeams, setShowTeams] = useState(true);
   const [showRoutes, setShowRoutes] = useState(true);
+  const [showEmergency, setShowEmergency] = useState(true);
+  const [showDamage, setShowDamage] = useState(false);
   const [showWeather, setShowWeather] = useState(false);
-  const [showFlood, setShowFlood] = useState(true);
+  const [showNasaFlood, setShowNasaFlood] = useState(false);
+  const [nasaFloodDate, setNasaFloodDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [nasaFloodError, setNasaFloodError] = useState(false);
   const [weather, setWeather] = useState<WeatherFeedResponse | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [buildings, setBuildings] = useState<BuildingPolygon[]>([]);
@@ -222,6 +233,44 @@ export function EventMap({
       }).addTo(map);
     }
   }, [viewMode, basemap, showLabels]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!showNasaFlood || viewMode !== "map" || !map) {
+      if (nasaFloodLayerRef.current && map) {
+        map.removeLayer(nasaFloodLayerRef.current);
+        nasaFloodLayerRef.current = null;
+      }
+      return;
+    }
+
+    setNasaFloodError(false);
+    const paneName = "nasaFloodPane";
+    if (!map.getPane(paneName)) {
+      map.createPane(paneName).style.zIndex = "350";
+    }
+
+    const layer = L.tileLayer(
+      NASA_GIBS_MODIS_FLOOD_2DAY_URL.replace("{time}", nasaFloodDate),
+      {
+        pane: paneName,
+        opacity: 0.62,
+        maxZoom: 19,
+        maxNativeZoom: 9,
+        attribution: "NASA LANCE MODIS Flood 2-Day · NASA GIBS",
+      }
+    );
+    const handleTileError = () => setNasaFloodError(true);
+    layer.on("tileerror", handleTileError);
+    layer.addTo(map);
+    nasaFloodLayerRef.current = layer;
+
+    return () => {
+      layer.off("tileerror", handleTileError);
+      if (map.hasLayer(layer)) map.removeLayer(layer);
+      if (nasaFloodLayerRef.current === layer) nasaFloodLayerRef.current = null;
+    };
+  }, [showNasaFlood, nasaFloodDate, viewMode]);
 
   useEffect(() => {
     if (!showWeather) {
@@ -329,29 +378,6 @@ export function EventMap({
       aoiLayer.addTo(boundsCollector);
     }
 
-    if (showFlood && event.area_of_interest) {
-      L.geoJSON(event.area_of_interest, {
-        style: {
-          color: "#0369a1",
-          weight: 1,
-          dashArray: "10 6",
-          fillColor: "#38bdf8",
-          fillOpacity: 0.09,
-        },
-      })
-        .on("click", () =>
-          setSelected({
-            kind: "Hazard / Flood Group",
-            name: event.name,
-            details: "Event footprint plus reviewed affected and risk features",
-            source: event.source_name,
-            dataMode: event.data_mode,
-            freshness: event.freshness,
-          })
-        )
-        .addTo(group);
-    }
-
     if (showBuildings && buildings.length > 0) {
       const costById = new Map((damageCost?.buildings ?? []).map((item) => [item.id, item]));
       for (const b of buildings) {
@@ -446,7 +472,42 @@ export function EventMap({
       }
     }
 
-    if (showFacilities) {
+    if (showDamage) {
+      for (const damage of damageObservations) {
+        const color =
+          damage.review_state === "rejected"
+            ? "#64748b"
+            : /destroy|severe|major/i.test(damage.severity)
+              ? "#b91c1c"
+              : /moderate|medium/i.test(damage.severity)
+                ? "#ea580c"
+                : "#eab308";
+        L.geoJSON(damage.geometry, {
+          style: { color, weight: 2, fillColor: color, fillOpacity: 0.36 },
+          pointToLayer: (_, latlng) =>
+            L.circleMarker(latlng, {
+              radius: 7,
+              color: "#fff",
+              weight: 2,
+              fillColor: color,
+              fillOpacity: 0.95,
+            }),
+        })
+          .on("click", () =>
+            setSelected({
+              kind: `Damage candidate (${damage.review_state})`,
+              name: damage.category,
+              details: `${damage.severity}${damage.confidence === null ? "" : ` · confidence ${(damage.confidence * 100).toFixed(0)}%`} · ${damage.model_version}`,
+              source: damage.source_name,
+              dataMode: damage.data_mode,
+              freshness: damage.freshness,
+            })
+          )
+          .addTo(group);
+      }
+    }
+
+    if (showEmergency && showFacilities) {
       for (const layer of referenceLayers.filter((l) => l.layer_type === "critical_facility")) {
         L.geoJSON(layer.geometry, {
           pointToLayer: (_, latlng) =>
@@ -476,7 +537,7 @@ export function EventMap({
       }
     }
 
-    if (showRoads) {
+    if (showEmergency && showRoads) {
       for (const road of referenceLayers.filter((l) => l.layer_type === "road_network")) {
         L.geoJSON(road.geometry, { style: { color: "#cbd5e1", weight: 3, opacity: 0.85 } })
           .on("click", () =>
@@ -518,7 +579,7 @@ export function EventMap({
         .addTo(group);
     }
 
-    if (showTeams) {
+    if (showEmergency && showTeams) {
       for (const team of teams) {
         L.geoJSON(team.last_location, {
           pointToLayer: (_, latlng) =>
@@ -544,7 +605,7 @@ export function EventMap({
       }
     }
 
-    if (showRoutes) {
+    if (showEmergency && showRoutes) {
       for (const route of routes) {
         if (!route.geometry) continue;
         L.geoJSON(route.geometry, { style: { color: "#0ea5e9", weight: 4, dashArray: "8 4" } }).addTo(group);
@@ -593,6 +654,7 @@ export function EventMap({
     teams,
     routes,
     observations,
+    damageObservations,
     buildings,
     damageCost,
     customRoute,
@@ -609,7 +671,8 @@ export function EventMap({
     showRoads,
     showTeams,
     showRoutes,
-    showFlood,
+    showEmergency,
+    showDamage,
   ]);
 
   useEffect(() => {
@@ -916,7 +979,10 @@ export function EventMap({
                 ))}
               </ol>
               <div className="muted" style={{ fontSize: "0.75rem" }}>
-                {customRoute.source_name} · {customRoute.caveats[0]}
+                <div>{customRoute.source_name}</div>
+                {customRoute.caveats.map((caveat) => (
+                  <div key={caveat}>{caveat}</div>
+                ))}
               </div>
             </div>
           )}
@@ -929,14 +995,16 @@ export function EventMap({
             <div className="btn-group" aria-label="Map layer toggles">
               {[
                 ["AOI", showBoundary, setShowBoundary],
-                ["Flood & Hazard", showFlood, setShowFlood],
-                [`Areas (${areas.length})`, showAreas, setShowAreas],
-                [`Risk (${risks.length})`, showRisk, setShowRisk],
+                [`Affected Areas (${areas.length})`, showAreas, setShowAreas],
+                [`${riskLayerLabel} (${risks.length})`, showRisk, setShowRisk],
+                [`Damage Assessment (${damageObservations.length})`, showDamage, setShowDamage],
+                ["Emergency Planning", showEmergency, setShowEmergency],
                 ["Facilities", showFacilities, setShowFacilities],
                 ["Roads", showRoads, setShowRoads],
                 [`Teams (${teams.length})`, showTeams, setShowTeams],
                 [`Routes (${routes.length})`, showRoutes, setShowRoutes],
-                ["Weather / Radar", showWeather, setShowWeather],
+                ["Weather Radar", showWeather, setShowWeather],
+                ["NASA MODIS Flood (2-day)", showNasaFlood, setShowNasaFlood],
               ].map(([label, state, setter]) => (
                 <button
                   key={String(label)}
@@ -976,6 +1044,43 @@ export function EventMap({
             </div>
           </div>
 
+          {showNasaFlood && (
+            <section className="nasa-flood-info" aria-label="NASA MODIS two-day flood layer information">
+              <div className="nasa-flood-controls">
+                <strong>NASA LANCE MODIS Flood (2-Day)</strong>
+                <label htmlFor="nasa-flood-date">Observation date (UTC)</label>
+                <input
+                  id="nasa-flood-date"
+                  type="date"
+                  value={nasaFloodDate}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => setNasaFloodDate(e.target.value)}
+                />
+              </div>
+              <p>
+                Source: NASA LANCE / GIBS · Selected UTC date: {nasaFloodDate} · Approximate product
+                resolution: 250 m. Near-real-time two-day composite, not a live sensor feed.
+              </p>
+              <p className="nasa-flood-caveat">
+                Optical observations can miss flooding beneath clouds and may include cloud-shadow
+                artifacts. Review against local observations and other evidence before use.
+              </p>
+              {nasaFloodError && (
+                <p className="nasa-flood-error" role="status">
+                  NASA GIBS tiles are unavailable for this date or currently unreachable. Other map
+                  layers remain available.
+                </p>
+              )}
+              <a
+                href="https://lance.modaps.eosdis.nasa.gov/flood/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                NASA flood product overview
+              </a>
+            </section>
+          )}
+
           {buildingError && (
             <div role="alert" className="alert-box alert-warn">
               {buildingError}
@@ -992,12 +1097,24 @@ export function EventMap({
                   <span>Event AOI</span>
                 </div>
                 <div className="legend-item">
-                  <span className="legend-swatch" style={{ background: "rgba(56,189,248,0.28)", border: "1px dashed #0369a1" }} />
-                  <span>Flood / Hazard Footprint</span>
+                  <span className="legend-swatch" style={{ background: "rgba(168,85,247,0.1)", border: "2px dashed #a855f7" }} />
+                  <span>{riskLayerLabel} estimates</span>
                 </div>
                 <div className="legend-item">
                   <span className="legend-swatch" style={{ background: "rgba(239,68,68,0.35)", border: "2px solid #ef4444" }} />
-                  <span>Accepted Area</span>
+                  <span>Affected area (accepted)</span>
+                </div>
+                <div className="legend-item">
+                  <span className="legend-swatch" style={{ background: "rgba(245,158,11,0.35)", border: "2px dashed #f59e0b" }} />
+                  <span>Affected area (proposed)</span>
+                </div>
+                <div className="legend-item">
+                  <span className="legend-swatch" style={{ background: "rgba(148,163,184,0.35)", border: "2px solid #94a3b8" }} />
+                  <span>Affected area (rejected)</span>
+                </div>
+                <div className="legend-item">
+                  <span className="legend-swatch" style={{ background: "rgba(185,28,28,0.36)", border: "2px solid #b91c1c" }} />
+                  <span>Damage candidate (severity-coded)</span>
                 </div>
                 <div className="legend-item">
                   <span className="legend-swatch" style={{ background: "#dc2626", borderRadius: "999px" }} />
@@ -1037,6 +1154,16 @@ export function EventMap({
                   ) : (
                     <p className="muted">{weather?.error ?? "Weather unavailable."}</p>
                   )}
+                </div>
+              )}
+
+              {showDamage && damageObservations.length === 0 && (
+                <div className="map-weather-card">
+                  <h3>Damage Assessment</h3>
+                  <p className="muted">
+                    No damage observations are recorded for this event. Imagery and building
+                    footprints alone do not constitute a damage assessment.
+                  </p>
                 </div>
               )}
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +18,13 @@ ROUTE_SAFETY_CAVEAT = (
     "Suggested route only — human verification required. "
     "This system never certifies any route as safe or passable."
 )
+OSRM_DEMO_CAVEAT = (
+    "Public OSRM demo service is for reasonable non-commercial use only, has no uptime guarantee, "
+    "and is not suitable for sustained operational traffic."
+)
+_OSRM_MIN_REQUEST_INTERVAL_SECONDS = 1.05
+_osrm_request_lock = threading.Lock()
+_osrm_last_request_at = 0.0
 
 
 @dataclass
@@ -81,6 +90,7 @@ def _query_osrm_waypoints(
     alternatives: bool = False,
     timeout_seconds: float = 6.0,
 ) -> List[Dict[str, Any]]:
+    global _osrm_last_request_at
     coord_str = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in waypoints)
     url = f"https://router.project-osrm.org/route/v1/driving/{coord_str}"
     params = {
@@ -89,7 +99,14 @@ def _query_osrm_waypoints(
         "steps": "true",
         "alternatives": "true" if alternatives else "false",
     }
-    resp = httpx.get(url, params=params, timeout=timeout_seconds)
+    with _osrm_request_lock:
+        elapsed = time.monotonic() - _osrm_last_request_at
+        if elapsed < _OSRM_MIN_REQUEST_INTERVAL_SECONDS:
+            time.sleep(_OSRM_MIN_REQUEST_INTERVAL_SECONDS - elapsed)
+        try:
+            resp = httpx.get(url, params=params, timeout=timeout_seconds)
+        finally:
+            _osrm_last_request_at = time.monotonic()
     resp.raise_for_status()
     data = resp.json()
     if data.get("code") != "Ok" or not data.get("routes"):
@@ -166,7 +183,7 @@ def _recommend_osrm_street(
             rerouted=False,
             source_name="OSRM OpenStreetMap Road Geometry",
             freshness=compute_freshness(latest_obs_time) if latest_obs_time else "current",
-            caveats=[ROUTE_SAFETY_CAVEAT, "Street geometry from OpenStreetMap via OSRM."],
+            caveats=[ROUTE_SAFETY_CAVEAT, OSRM_DEMO_CAVEAT, "Street geometry from OpenStreetMap via OSRM."],
         )
 
     # Primary hits a roadblock! Try OSRM alternatives first, then perpendicular detour waypoints.
@@ -225,6 +242,7 @@ def _recommend_osrm_street(
         freshness=compute_freshness(latest_obs_time) if latest_obs_time else "current",
         caveats=[
             ROUTE_SAFETY_CAVEAT,
+            OSRM_DEMO_CAVEAT,
             f"Bypassed {len(hits_on_primary)} reported roadblock(s) using OpenStreetMap street geometry.",
         ],
     )

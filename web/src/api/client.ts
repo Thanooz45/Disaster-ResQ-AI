@@ -112,6 +112,7 @@ export interface EvidenceRecord {
   storage_ref: string;
   data_mode: string;
   source_name: string;
+  captured_at: string | null;
   observed_at: string | null;
   freshness: string;
   upload_status: string;
